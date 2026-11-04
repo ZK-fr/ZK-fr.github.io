@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>Exercice 2</title>
+
+<link rel="stylesheet"
+href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+
+<style>
+#map {
+    height: 600px;
+}
+</style>
+</head>
+
+<body>
+
+<h1>Carte GPS</h1>
+
+<div id="map"></div>
+
+<p id="distance"></p>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+<script>
+
+var map = L.map('map').setView([43.7, 7.25], 6);
+
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19
+}).addTo(map);
+
+const nice = [43.7102, 7.2620];
+const marseille = [43.2965, 5.3698];
+const bermudes = [25.0000, -71.0000];
+
+L.marker(nice)
+.addTo(map)
+.bindPopup("Nice");
+
+L.marker(bermudes)
+.addTo(map)
+.bindPopup("Triangle des Bermudes");
+
+function distanceKm(lat1, lon1, lat2, lon2) {
+
+    const R = 6371;
+
+    const dLat = (lat2-lat1)*Math.PI/180;
+    const dLon = (lon2-lon1)*Math.PI/180;
+
+    const a =
+        Math.sin(dLat/2)**2 +
+        Math.cos(lat1*Math.PI/180) *
+        Math.cos(lat2*Math.PI/180) *
+        Math.sin(dLon/2)**2;
+
+    const c = 2*Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+
+    return R*c;
+}
+
+navigator.geolocation.getCurrentPosition(function(position){
+
+    let lat = position.coords.latitude;
+    let lon = position.coords.longitude;
+
+    L.marker([lat, lon])
+        .addTo(map)
+        .bindPopup("Ma position");
+
+    L.circle([lat, lon], {
+        radius: position.coords.accuracy
+    }).addTo(map);
+
+    map.setView([lat, lon], 13);
+
+    let d =
+        distanceKm(
+            lat,
+            lon,
+            marseille[0],
+            marseille[1]
+        );
+
+    document.getElementById("distance").innerHTML =
+        "Distance jusqu'à Marseille : "
+        + d.toFixed(2)
+        + " km";
+});
+
+</script>
+
+</body>
+</html>
