@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>TD 2 - Scène Three.js</title>
+    <style>
+        body { margin: 0; font-family: Arial, sans-serif; }
+        header { padding: 12px 20px; }
+        #scene { height: 75vh; min-height: 360px; }
+        #scene canvas { display: block; }
+        #sensor-status, #model-status { margin: 6px 0; }
+        button { padding: 8px 12px; cursor: pointer; }
+    </style>
+</head>
+<body>
+    <header>
+        <a href="../index.html">Retour au TD 2</a>
+        <h1>Scène Three.js : cube bleu, texture et modèle 3D</h1>
+        <button id="sensor-button" type="button">Activer le contrôle par le téléphone</button>
+        <p id="sensor-status" role="status">Rotation automatique : utilisez le bouton pour activer le gyroscope.</p>
+        <p id="model-status" role="status">Chargement du modèle 3D…</p>
+    </header>
+    <div id="scene"></div>
+
+    <script type="importmap">
+        {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"}}
+    </script>
+    <script type="module">
+        import * as THREE from "three";
+        import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+
+        const container = document.getElementById("scene");
+        const sensorStatus = document.getElementById("sensor-status");
+        const modelStatus = document.getElementById("model-status");
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color("skyblue");
+        scene.fog = new THREE.Fog("skyblue", 14, 32);
+
+        const camera = new THREE.PerspectiveCamera(60, container.clientWidth / container.clientHeight, 0.1, 100);
+        camera.position.set(0, 1, 10);
+        camera.lookAt(0, 0, 0);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.setSize(container.clientWidth, container.clientHeight);
+        container.appendChild(renderer.domElement);
+
+        scene.add(new THREE.AmbientLight(0xffffff, 2));
+        const light = new THREE.DirectionalLight(0xffffff, 3);
+        light.position.set(2, 3, 4);
+        scene.add(light);
+
+        const textureCanvas = document.createElement("canvas");
+        textureCanvas.width = 128;
+        textureCanvas.height = 128;
+        const textureContext = textureCanvas.getContext("2d");
+        textureContext.fillStyle = "#1e88e5";
+        textureContext.fillRect(0, 0, 128, 128);
+        textureContext.fillStyle = "#64b5f6";
+        textureContext.fillRect(0, 0, 64, 64);
+        textureContext.fillRect(64, 64, 64, 64);
+        const texture = new THREE.CanvasTexture(textureCanvas);
+        texture.colorSpace = THREE.SRGBColorSpace;
+
+        const cube = new THREE.Mesh(
+            new THREE.BoxGeometry(1.8, 1.8, 1.8),
+            new THREE.MeshStandardMaterial({ map: texture })
+        );
+        cube.position.x = -2.8;
+        scene.add(cube);
+
+        const texturedSphere = new THREE.Mesh(
+            new THREE.SphereGeometry(1, 32, 24),
+            new THREE.MeshStandardMaterial({ map: texture })
+        );
+        scene.add(texturedSphere);
+
+        let mixer;
+        const loader = new GLTFLoader();
+        loader.load("./assets/RobotExpressive.glb", gltf => {
+            gltf.scene.scale.setScalar(0.7);
+            gltf.scene.position.set(2.8, -1.1, 0);
+            scene.add(gltf.scene);
+            modelStatus.textContent = "RobotExpressive chargé (Tomás Laulhé, CC0 1.0).";
+            if (gltf.animations.length) {
+                mixer = new THREE.AnimationMixer(gltf.scene);
+                mixer.clipAction(gltf.animations[0]).play();
+            }
+        }, undefined, error => {
+            modelStatus.textContent = "Impossible de charger le modèle local. Vérifiez la console.";
+            console.error("Erreur de chargement du modèle 3D :", error);
+        });
+
+        let sensorEnabled = false, sensorBaseline, sensorRotation;
+        const maxSensorAngle = Math.PI / 4;
+        window.addEventListener("deviceorientation", event => {
+            if (!sensorEnabled || event.beta === null || event.gamma === null) return;
+            if (!sensorBaseline) sensorBaseline = { beta: event.beta, gamma: event.gamma };
+            sensorRotation = {
+                x: THREE.MathUtils.clamp((event.beta - sensorBaseline.beta) * Math.PI / 180, -maxSensorAngle, maxSensorAngle),
+                y: THREE.MathUtils.clamp((event.gamma - sensorBaseline.gamma) * Math.PI / 180, -maxSensorAngle, maxSensorAngle)
+            };
+        });
+
+        document.getElementById("sensor-button").addEventListener("click", async () => {
+            try {
+                const orientation = window.DeviceOrientationEvent;
+                if (!orientation) {
+                    sensorStatus.textContent = "Ce navigateur ne prend pas en charge le gyroscope.";
+                    return;
+                }
+                if (orientation.requestPermission && await orientation.requestPermission() !== "granted") {
+                    sensorStatus.textContent = "Accès au gyroscope refusé.";
+                    return;
+                }
+                sensorEnabled = true;
+                sensorBaseline = null;
+                sensorStatus.textContent = "Gyroscope activé : inclinez le téléphone pour orienter le cube.";
+            } catch (error) {
+                sensorStatus.textContent = "Impossible d’activer le gyroscope. Ouvrez la page en HTTPS ou en local.";
+                console.error("Erreur d’accès au gyroscope :", error);
+            }
+        });
+
+        let previousFrameTime = null;
+        renderer.setAnimationLoop(time => {
+            const delta = previousFrameTime === null ? 0 : Math.min((time - previousFrameTime) / 1000, 0.1);
+            previousFrameTime = time;
+            if (sensorRotation) {
+                cube.rotation.x += (sensorRotation.x - cube.rotation.x) * 0.08;
+                cube.rotation.y += (sensorRotation.y - cube.rotation.y) * 0.08;
+            } else {
+                cube.rotation.x += 0.01;
+                cube.rotation.y += 0.01;
+            }
+            texturedSphere.rotation.y += delta * 0.5;
+            if (mixer) mixer.update(delta);
+            renderer.render(scene, camera);
+        });
+
+        window.addEventListener("resize", () => {
+            camera.aspect = container.clientWidth / container.clientHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(container.clientWidth, container.clientHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        });
+    </script>
+</body>
+</html>
