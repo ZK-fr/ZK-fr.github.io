@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Exercice 1</title>
+</head>
+<body>
+
+<h1>Géolocalisation</h1>
+
+<p id="current"></p>
+<p id="watch"></p>
+
+<script>
+
+navigator.geolocation.getCurrentPosition(function(pos){
+
+    document.getElementById("current").innerHTML =
+        "getCurrentPosition()<br>" +
+        "Latitude : " + pos.coords.latitude + "<br>" +
+        "Longitude : " + pos.coords.longitude + "<br>" +
+        "Altitude : " + pos.coords.altitude + "<br>" +
+        "Précision : " + pos.coords.accuracy + "<br>" +
+        "Vitesse : " + pos.coords.speed + "<br>" +
+        "Date : " + new Date(pos.timestamp);
+
+});
+
+navigator.geolocation.watchPosition(function(pos){
+
+    document.getElementById("watch").innerHTML =
+        "<hr>watchPosition()<br>" +
+        "Latitude : " + pos.coords.latitude + "<br>" +
+        "Longitude : " + pos.coords.longitude + "<br>" +
+        "Altitude : " + pos.coords.altitude + "<br>" +
+        "Précision : " + pos.coords.accuracy + "<br>" +
+        "Vitesse : " + pos.coords.speed + "<br>" +
+        "Date : " + new Date(pos.timestamp);
+
+});
+
+</script>
+
+</body>
+</html>

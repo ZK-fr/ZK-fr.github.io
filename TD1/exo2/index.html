@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Exercice 2</title>
+
+    <link rel="stylesheet"
+    href="https://unpkg.com/leaflet/dist/leaflet.css">
+
+    <style>
+        #map{
+            height:600px;
+        }
+    </style>
+
+</head>
+<body>
+
+<h1>Leaflet</h1>
+
+<p id="distance"></p>
+
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+<script>
+
+var map = L.map('map').setView([43.7,7.25],7);
+
+L.tileLayer(
+'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+).addTo(map);
+
+var nice = [43.7102,7.2620];
+var marseille = [43.2965,5.3698];
+
+L.marker(nice)
+.addTo(map)
+.bindPopup("Nice");
+
+L.marker(marseille)
+.addTo(map)
+.bindPopup("Marseille");
+
+L.polyline(
+[
+    marseille,
+    nice
+],
+{
+    color:"blue"
+}
+).addTo(map);
+
+L.polygon(
+[
+    [25.774,-80.190],
+    [18.466,-66.118],
+    [32.321,-64.757]
+],
+{
+    color:"red"
+}
+).addTo(map);
+
+navigator.geolocation.getCurrentPosition(function(pos){
+
+    var lat = pos.coords.latitude;
+    var lon = pos.coords.longitude;
+
+    L.marker([lat,lon])
+    .addTo(map)
+    .bindPopup("Ma position");
+
+    L.circle(
+        [lat,lon],
+        {
+            radius:pos.coords.accuracy
+        }
+    ).addTo(map);
+
+    map.setView([lat,lon],13);
+
+    var R = 6371;
+
+    var dLat =
+    (marseille[0]-lat) * Math.PI/180;
+
+    var dLon =
+    (marseille[1]-lon) * Math.PI/180;
+
+    var a =
+    Math.sin(dLat/2) * Math.sin(dLat/2)
+    +
+    Math.cos(lat*Math.PI/180)
+    *
+    Math.cos(marseille[0]*Math.PI/180)
+    *
+    Math.sin(dLon/2)
+    *
+    Math.sin(dLon/2);
+
+    var c =
+    2 * Math.atan2(
+        Math.sqrt(a),
+        Math.sqrt(1-a)
+    );
+
+    var distance = R * c;
+
+    document.getElementById("distance").innerHTML =
+    "Distance jusqu'à Marseille : "
+    + distance.toFixed(2)
+    + " km";
+
+});
+
+</script>
+
+</body>
+</html>

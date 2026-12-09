@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>TD 3 - Globe géolocalisé</title>
+    <style>
+        body { margin: 0; font-family: Arial, sans-serif; background: #050914; color: white; }
+        header { padding: 12px; }
+        header a { color: #7ec8ff; }
+        #scene { height: calc(100vh - 55px); }
+        #scene canvas { display: block; }
+    </style>
+</head>
+<body>
+    <header>
+        <a href="../index.html">Retour au TD 3</a>
+        <span id="status">Chargement…</span>
+    </header>
+    <div id="scene"></div>
+
+    <script type="importmap">
+        {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"}}
+    </script>
+    <script type="module">
+        import * as THREE from "three";
+        import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color("#050914");
+
+        const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 100);
+        camera.position.set(0, 0, 3.5);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(innerWidth, innerHeight - 55);
+        renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+        document.querySelector("#scene").appendChild(renderer.domElement);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+
+        scene.add(new THREE.AmbientLight(0xffffff, 1.5));
+        const light = new THREE.DirectionalLight(0xffffff, 2);
+        light.position.set(3, 2, 4);
+        scene.add(light);
+
+        const earthTexture = new THREE.TextureLoader().load(
+            "https://threejs.org/examples/textures/planets/earth_atmos_2048.jpg"
+        );
+        earthTexture.colorSpace = THREE.SRGBColorSpace;
+        const earth = new THREE.Mesh(
+            new THREE.SphereGeometry(1, 48, 48),
+            new THREE.MeshStandardMaterial({ map: earthTexture })
+        );
+        earth.rotation.y = -Math.PI / 2;
+        scene.add(earth);
+
+        const countryMarkers = new THREE.Group();
+        const locationMarkers = new THREE.Group();
+        countryMarkers.rotation.y = earth.rotation.y;
+        locationMarkers.rotation.y = earth.rotation.y;
+        scene.add(countryMarkers, locationMarkers);
+        const textureLoader = new THREE.TextureLoader();
+        const status = document.querySelector("#status");
+
+        // Convert latitude and longitude into a point on the globe.
+        function toGlobePosition(latitude, longitude, radius = 1.04) {
+            const lat = THREE.MathUtils.degToRad(latitude);
+            const lon = THREE.MathUtils.degToRad(longitude);
+            return new THREE.Vector3(
+                radius * Math.cos(lat) * Math.cos(lon),
+                radius * Math.sin(lat),
+                -radius * Math.cos(lat) * Math.sin(lon)
+            );
+        }
+
+        function addMarker(latitude, longitude, color, group, flagUrl) {
+            const position = toGlobePosition(latitude, longitude);
+            const marker = new THREE.Mesh(
+                new THREE.SphereGeometry(0.025, 12, 12),
+                new THREE.MeshBasicMaterial({ color })
+            );
+            marker.position.copy(position);
+            group.add(marker);
+
+            if (flagUrl) {
+                const flag = new THREE.Sprite(new THREE.SpriteMaterial({
+                    map: textureLoader.load(flagUrl)
+                }));
+                flag.position.copy(position).multiplyScalar(1.08);
+                flag.scale.set(0.18, 0.11, 1);
+                group.add(flag);
+            }
+        }
+
+        const exampleCountries = [
+            { name: "France", latitude: 46, longitude: 2, flag: "fr" },
+            { name: "Japon", latitude: 36, longitude: 138, flag: "jp" },
+            { name: "Brésil", latitude: -10, longitude: -55, flag: "br" },
+            { name: "Canada", latitude: 60, longitude: -95, flag: "ca" },
+            { name: "Australie", latitude: -27, longitude: 133, flag: "au" },
+            { name: "Maroc", latitude: 32, longitude: -6, flag: "ma" }
+        ];
+
+        function showCountries(countries) {
+            countryMarkers.clear();
+            countries.forEach(country => addMarker(
+                country.latitude,
+                country.longitude,
+                "#ff453a",
+                countryMarkers,
+                `https://flagcdn.com/w160/${country.flag}.png`
+            ));
+        }
+
+        showCountries(exampleCountries);
+
+        // Use the API when available; keep sample locations if the request fails.
+        fetch("https://restcountries.com/v3.1/all?fields=latlng,flags,cca2")
+            .then(response => {
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                return response.json();
+            })
+            .then(countries => {
+                const selectedCountries = countries
+                    .filter(country => country.latlng?.length === 2 && country.flags?.png)
+                    .slice(0, 6)
+                    .map(country => ({
+                        latitude: country.latlng[0],
+                        longitude: country.latlng[1],
+                        flag: country.cca2?.toLowerCase()
+                    }))
+                    .filter(country => country.flag);
+                if (selectedCountries.length) showCountries(selectedCountries);
+            })
+            .catch(error => console.error("Chargement des pays impossible :", error));
+
+        if ("geolocation" in navigator) {
+            navigator.geolocation.getCurrentPosition(
+                position => {
+                    const { latitude, longitude } = position.coords;
+                    addMarker(latitude, longitude, "#35a7ff", locationMarkers);
+                    status.textContent = `Ma position : ${latitude.toFixed(2)}, ${longitude.toFixed(2)}`;
+                },
+                error => {
+                    console.error("Géolocalisation impossible :", error);
+                    status.textContent = "Autorisez la géolocalisation pour afficher votre position.";
+                }
+            );
+        } else {
+            status.textContent = "Géolocalisation non prise en charge.";
+        }
+
+        renderer.setAnimationLoop(() => {
+            controls.update();
+            renderer.render(scene, camera);
+        });
+
+        window.addEventListener("resize", () => {
+            camera.aspect = innerWidth / (innerHeight - 55);
+            camera.updateProjectionMatrix();
+            renderer.setSize(innerWidth, innerHeight - 55);
+        });
+    </script>
+</body>
+</html>
