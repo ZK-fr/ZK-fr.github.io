@@ -126,9 +126,9 @@
         scene.add(markers);
 
         const earthRadius = 6371000;
-        const markerObjects = [];
-        let targetLocations = [];
-        let currentHeading = 0;
+        const degrees = Math.PI / 180;
+        const targets = [];
+        let startPosition;
         let hasCompassHeading = false;
 
         const markerDefinitions = [
@@ -166,69 +166,56 @@
             return label;
         }
 
-        function createMarker(definition, origin) {
-            const latitudeRadians = THREE.MathUtils.degToRad(origin.latitude);
-            const latitude = origin.latitude
-                + definition.north / earthRadius * (180 / Math.PI);
-            const longitude = origin.longitude
-                + definition.east / (earthRadius * Math.max(Math.cos(latitudeRadians), 0.01)) * (180 / Math.PI);
+        function addMarker(definition) {
             const marker = new THREE.Group();
             const object = new THREE.Mesh(
                 new THREE.OctahedronGeometry(0.9),
-                new THREE.MeshStandardMaterial({
-                    color: definition.color,
-                    roughness: 0.45,
-                    metalness: 0.1
-                })
+                new THREE.MeshStandardMaterial({ color: definition.color })
             );
             object.position.y = 1.1;
             marker.add(object);
             marker.add(createLabel(definition.name, definition.color));
             markers.add(marker);
-            markerObjects.push(object);
-            targetLocations.push({ latitude, longitude, marker });
+
+            const latitude = startPosition.latitude + definition.north / earthRadius / degrees;
+            const longitudeScale = Math.max(Math.cos(startPosition.latitude * degrees), 0.01);
+            const longitude = startPosition.longitude
+                + definition.east / (earthRadius * longitudeScale) / degrees;
+            targets.push({ latitude, longitude, marker, object });
         }
 
-        function updateMarkerPositions(position) {
-            const latitudeRadians = THREE.MathUtils.degToRad(position.latitude);
-            targetLocations.forEach(target => {
-                let longitudeDifference = target.longitude - position.longitude;
-                longitudeDifference = ((longitudeDifference + 540) % 360) - 180;
-                const east = THREE.MathUtils.degToRad(longitudeDifference)
-                    * earthRadius * Math.cos(latitudeRadians);
-                const north = THREE.MathUtils.degToRad(target.latitude - position.latitude)
-                    * earthRadius;
+        function updatePosition(position) {
+            const { latitude, longitude } = position.coords;
+
+            if (!startPosition) {
+                startPosition = { latitude, longitude };
+                markerDefinitions.forEach(addMarker);
+            }
+
+            targets.forEach(target => {
+                const longitudeDifference = ((target.longitude - longitude + 540) % 360) - 180;
+                const east = longitudeDifference * degrees * earthRadius * Math.cos(latitude * degrees);
+                const north = (target.latitude - latitude) * degrees * earthRadius;
                 target.marker.position.set(east, 0, -north);
             });
+            locationStatus.textContent = `Position : ${latitude.toFixed(5)}, ${longitude.toFixed(5)}.`;
         }
 
-        function distanceBetween(first, second) {
-            const firstLatitude = THREE.MathUtils.degToRad(first.latitude);
-            const secondLatitude = THREE.MathUtils.degToRad(second.latitude);
-            const latitudeDifference = secondLatitude - firstLatitude;
-            const longitudeDifference = THREE.MathUtils.degToRad(second.longitude - first.longitude);
-            const a = Math.sin(latitudeDifference / 2) ** 2
-                + Math.cos(firstLatitude) * Math.cos(secondLatitude)
-                * Math.sin(longitudeDifference / 2) ** 2;
-            return 2 * earthRadius * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-        }
-
-        function setHeading(degrees, source) {
-            currentHeading = (degrees + 360) % 360;
-            camera.rotation.y = -THREE.MathUtils.degToRad(currentHeading);
-            headingInput.value = String(Math.round(currentHeading) % 360);
-            headingValue.value = `${Math.round(currentHeading)}°`;
-            orientationStatus.textContent = `Orientation : ${source}, cap ${Math.round(currentHeading)}°.`;
+        function setHeading(value, source) {
+            const heading = (value + 360) % 360;
+            camera.rotation.y = -heading * degrees;
+            headingInput.value = String(Math.round(heading) % 360);
+            headingValue.value = `${Math.round(heading)}°`;
+            orientationStatus.textContent = `Orientation : ${source}, cap ${Math.round(heading)}°.`;
         }
 
         function handleDeviceOrientation(event) {
-            let heading;
-            if (Number.isFinite(event.webkitCompassHeading)) {
-                heading = event.webkitCompassHeading;
-            } else if (event.absolute !== false && Number.isFinite(event.alpha)) {
-                const screenAngle = screen.orientation?.angle ?? 0;
-                heading = (360 - event.alpha + screenAngle) % 360;
-            }
+            const screenAngle = screen.orientation?.angle || 0;
+            const heading = Number.isFinite(event.webkitCompassHeading)
+                ? event.webkitCompassHeading
+                : event.absolute !== false && Number.isFinite(event.alpha)
+                    ? 360 - event.alpha + screenAngle
+                    : null;
 
             if (!Number.isFinite(heading)) return;
             hasCompassHeading = true;
@@ -237,20 +224,18 @@
         }
 
         async function enableOrientation() {
-            const orientationEvent = window.DeviceOrientationEvent;
-            if (!orientationEvent) {
+            if (!window.DeviceOrientationEvent) {
                 orientationStatus.textContent = "Orientation indisponible : utilisez le cap manuel.";
                 headingControls.hidden = false;
                 return;
             }
 
             try {
-                if (typeof orientationEvent.requestPermission === "function") {
-                    const permission = await orientationEvent.requestPermission();
+                const requestPermission = window.DeviceOrientationEvent.requestPermission;
+                if (typeof requestPermission === "function") {
+                    const permission = await requestPermission.call(window.DeviceOrientationEvent);
                     if (permission !== "granted") {
-                        orientationStatus.textContent = "Accès à la boussole refusé : utilisez le cap manuel.";
-                        headingControls.hidden = false;
-                        return;
+                        throw new Error("Accès refusé.");
                     }
                 }
 
@@ -266,25 +251,6 @@
                 orientationStatus.textContent = `Impossible d’activer la boussole : ${error.message}`;
                 headingControls.hidden = false;
             }
-        }
-
-        function handlePosition(position) {
-            const currentPosition = {
-                latitude: position.coords.latitude,
-                longitude: position.coords.longitude
-            };
-
-            if (targetLocations.length === 0) {
-                markerDefinitions.forEach(definition => createMarker(definition, currentPosition));
-            }
-
-            updateMarkerPositions(currentPosition);
-            const nearestDistance = Math.min(
-                ...targetLocations.map(target => distanceBetween(currentPosition, target))
-            );
-            locationStatus.textContent = `Position : ${currentPosition.latitude.toFixed(5)}, `
-                + `${currentPosition.longitude.toFixed(5)} — balise la plus proche : `
-                + `${Math.round(nearestDistance)} m.`;
         }
 
         function handlePositionError(error) {
@@ -305,31 +271,35 @@
             startButton.disabled = true;
             startButton.textContent = "Démarrage…";
             const orientationPromise = enableOrientation();
+            let stream;
 
             try {
-                const stream = await navigator.mediaDevices.getUserMedia({
+                stream = await navigator.mediaDevices.getUserMedia({
                     video: { facingMode: { ideal: "environment" } },
                     audio: false
                 });
                 video.srcObject = stream;
                 await video.play();
-                await orientationPromise;
-                startButton.textContent = "Caméra activée";
-                status.textContent = "Pointez le téléphone vers les balises 3D.";
-
-                if (!navigator.geolocation) {
-                    locationStatus.textContent = "La géolocalisation n’est pas prise en charge.";
-                } else {
-                    navigator.geolocation.watchPosition(
-                        handlePosition,
-                        handlePositionError,
-                        { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 }
-                    );
-                }
             } catch (error) {
+                stream?.getTracks().forEach(track => track.stop());
                 status.textContent = `Impossible de démarrer la caméra : ${error.message}`;
                 startButton.disabled = false;
                 startButton.textContent = "Réessayer";
+                return;
+            }
+
+            await orientationPromise;
+            startButton.textContent = "Caméra activée";
+            status.textContent = "Pointez le téléphone vers les balises 3D.";
+
+            if (!navigator.geolocation) {
+                locationStatus.textContent = "La géolocalisation n’est pas prise en charge.";
+            } else {
+                navigator.geolocation.watchPosition(
+                    updatePosition,
+                    handlePositionError,
+                    { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 }
+                );
             }
         });
 
@@ -343,9 +313,7 @@
                 ? 0
                 : Math.min((time - previousFrameTime) / 1000, 0.1);
             previousFrameTime = time;
-            markerObjects.forEach((object, index) => {
-                object.rotation.y += delta * (0.5 + index * 0.1);
-            });
+            targets.forEach(target => target.object.rotation.y += delta * 0.6);
             renderer.render(scene, camera);
         });
 
