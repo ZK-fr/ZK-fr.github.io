@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>TD 5 - Reconnaissance d’objets géolocalisée</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            color: #172033;
+            background: #f2f5f9;
+            font-family: Arial, sans-serif;
+        }
+        header {
+            padding: 18px max(16px, calc((100% - 1100px) / 2));
+            color: white;
+            background: #172033;
+        }
+        header a { color: #a9d8ff; }
+        main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+        .layout {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+            gap: 16px;
+        }
+        section {
+            padding: 16px;
+            border-radius: 12px;
+            background: white;
+            box-shadow: 0 2px 8px #17203318;
+        }
+        h1 { margin: 10px 0 0; font-size: 1.5rem; }
+        h2 { margin: 0 0 12px; font-size: 1.15rem; }
+        p { line-height: 1.45; }
+        video {
+            display: block;
+            width: 100%;
+            max-height: 360px;
+            border-radius: 8px;
+            background: #111827;
+            object-fit: cover;
+        }
+        #map { height: 360px; border-radius: 8px; }
+        .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+        button {
+            padding: 10px 14px;
+            border: 0;
+            border-radius: 7px;
+            color: white;
+            background: #1769aa;
+            font: inherit;
+            cursor: pointer;
+        }
+        button:disabled { opacity: 0.55; cursor: wait; }
+        #save-observation { background: #16834b; }
+        .status { min-height: 1.4em; margin: 8px 0; }
+        #predictions { padding-left: 22px; }
+        #observations { padding-left: 22px; }
+        .note { color: #536176; font-size: 0.9rem; }
+        @media (max-width: 760px) {
+            .layout { grid-template-columns: 1fr; }
+            #map { height: 300px; }
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <a href="../index.html">Retour au TD 5</a>
+        <h1>Reconnaissance d’objets géolocalisée</h1>
+    </header>
+
+    <main>
+        <p>MobileNet reconnaît des objets courants dans la caméra. Enregistrez une prédiction pour l’ajouter à la carte avec votre position GPS.</p>
+        <div class="layout">
+            <section>
+                <h2>Caméra et IA</h2>
+                <video id="camera" autoplay playsinline muted></video>
+                <div class="buttons">
+                    <button id="camera-button" type="button">Démarrer la caméra</button>
+                    <button id="save-observation" type="button" disabled>Enregistrer sur la carte</button>
+                </div>
+                <p id="model-status" class="status" role="status">Le modèle IA se chargera au démarrage.</p>
+                <ol id="predictions"><li>En attente d’une image.</li></ol>
+                <p class="note">La reconnaissance porte sur les objets visibles, pas sur l’identité exacte du lieu.</p>
+            </section>
+
+            <section>
+                <h2>Carte et position</h2>
+                <div id="map" aria-label="Carte des observations"></div>
+                <div class="buttons">
+                    <button id="location-button" type="button">Activer ma position</button>
+                </div>
+                <p id="location-status" class="status" role="status">Position GPS en attente.</p>
+                <h2>Observations enregistrées</h2>
+                <ul id="observations"><li>Aucune observation pour le moment.</li></ul>
+            </section>
+        </div>
+    </main>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/ml5@1.5.1/dist/ml5.min.js"></script>
+    <script>
+        const video = document.getElementById("camera");
+        const cameraButton = document.getElementById("camera-button");
+        const locationButton = document.getElementById("location-button");
+        const saveButton = document.getElementById("save-observation");
+        const modelStatus = document.getElementById("model-status");
+        const locationStatus = document.getElementById("location-status");
+        const predictionList = document.getElementById("predictions");
+        const observationList = document.getElementById("observations");
+
+        const map = L.map("map").setView([46.5, 2.5], 5);
+        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+            maxZoom: 19,
+            attribution: "&copy; OpenStreetMap contributors"
+        }).addTo(map);
+
+        const observationLayer = L.layerGroup().addTo(map);
+        let locationMarker;
+        let accuracyCircle;
+        let currentPosition;
+        let cameraStream;
+        let classifier;
+        let latestPrediction;
+        let classificationTimer;
+        let classifying = false;
+
+        function showPredictions(results) {
+            predictionList.replaceChildren();
+            latestPrediction = results[0];
+
+            results.forEach(result => {
+                const item = document.createElement("li");
+                item.textContent = `${result.label} — ${(result.confidence * 100).toFixed(1)} %`;
+                predictionList.appendChild(item);
+            });
+
+            saveButton.disabled = !latestPrediction || !currentPosition;
+        }
+
+        async function classifyFrame() {
+            if (!cameraStream) return;
+
+            if (!classifying && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+                classifying = true;
+                try {
+                    showPredictions(await classifier.classify(video, 3));
+                    modelStatus.textContent = "Reconnaissance en cours.";
+                } catch (error) {
+                    modelStatus.textContent = `Erreur de reconnaissance : ${error.message}`;
+                }
+                classifying = false;
+            }
+
+            if (cameraStream) classificationTimer = window.setTimeout(classifyFrame, 1800);
+        }
+
+        async function startCamera() {
+            if (!navigator.mediaDevices?.getUserMedia) {
+                modelStatus.textContent = "La caméra nécessite HTTPS et un navigateur compatible.";
+                return;
+            }
+
+            cameraButton.disabled = true;
+            modelStatus.textContent = "Démarrage de la caméra…";
+
+            try {
+                cameraStream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: { ideal: "environment" } },
+                    audio: false
+                });
+                video.srcObject = cameraStream;
+                await video.play();
+
+                modelStatus.textContent = "Chargement du modèle MobileNet…";
+                if (!classifier) classifier = await ml5.imageClassifier("MobileNet");
+
+                cameraButton.textContent = "Arrêter la caméra";
+                modelStatus.textContent = "Modèle prêt, analyse de l’image…";
+                classifyFrame();
+            } catch (error) {
+                stopCamera();
+                modelStatus.textContent = `Impossible de démarrer : ${error.message}`;
+            }
+
+            cameraButton.disabled = false;
+        }
+
+        function stopCamera() {
+            window.clearTimeout(classificationTimer);
+            cameraStream?.getTracks().forEach(track => track.stop());
+            cameraStream = null;
+            video.srcObject = null;
+            cameraButton.textContent = "Démarrer la caméra";
+            saveButton.disabled = true;
+        }
+
+        function updatePosition(position) {
+            const { latitude, longitude, accuracy } = position.coords;
+            currentPosition = { latitude, longitude };
+            const point = [latitude, longitude];
+
+            if (!locationMarker) {
+                locationMarker = L.marker(point).addTo(map).bindPopup("Ma position");
+                accuracyCircle = L.circle(point, { radius: accuracy }).addTo(map);
+                map.setView(point, 15);
+            } else {
+                locationMarker.setLatLng(point);
+                accuracyCircle.setLatLng(point).setRadius(accuracy);
+            }
+
+            locationStatus.textContent = `Position : ${latitude.toFixed(5)}, ${longitude.toFixed(5)} (±${Math.round(accuracy)} m).`;
+            saveButton.disabled = !latestPrediction || !cameraStream;
+            locationButton.textContent = "Position active";
+        }
+
+        function saveObservation() {
+            if (!latestPrediction || !currentPosition) return;
+
+            const { latitude, longitude } = currentPosition;
+            const confidence = `${(latestPrediction.confidence * 100).toFixed(1)} %`;
+            const popup = document.createElement("div");
+            const title = document.createElement("strong");
+            title.textContent = latestPrediction.label;
+            const details = document.createElement("p");
+            details.textContent = `Confiance : ${confidence}`;
+            popup.append(title, details);
+
+            L.marker([latitude, longitude])
+                .addTo(observationLayer)
+                .bindPopup(popup);
+
+            const item = document.createElement("li");
+            item.textContent = `${latestPrediction.label} (${confidence}) — `
+                + `${latitude.toFixed(5)}, ${longitude.toFixed(5)} — `
+                + new Date().toLocaleTimeString("fr-FR");
+            if (observationList.firstElementChild?.textContent === "Aucune observation pour le moment.") {
+                observationList.replaceChildren();
+            }
+            observationList.prepend(item);
+        }
+
+        cameraButton.addEventListener("click", () => {
+            if (cameraStream) {
+                stopCamera();
+                modelStatus.textContent = "Caméra arrêtée.";
+            } else {
+                startCamera();
+            }
+        });
+
+        locationButton.addEventListener("click", () => {
+            if (!navigator.geolocation) {
+                locationStatus.textContent = "La géolocalisation n’est pas prise en charge.";
+                return;
+            }
+
+            locationButton.disabled = true;
+            locationStatus.textContent = "Recherche de la position…";
+            navigator.geolocation.watchPosition(updatePosition, error => {
+                locationStatus.textContent = `Erreur GPS : ${error.message}`;
+                locationButton.disabled = false;
+                locationButton.textContent = "Réessayer le GPS";
+            }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 });
+        });
+
+        saveButton.addEventListener("click", saveObservation);
+    </script>
+</body>
+</html>
