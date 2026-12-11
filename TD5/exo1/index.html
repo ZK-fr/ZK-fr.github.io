@@ -55,9 +55,12 @@
         }
         button:disabled { opacity: 0.55; cursor: wait; }
         #save-observation { background: #16834b; }
+        #clear-history { background: #9c3d49; }
         .status { min-height: 1.4em; margin: 8px 0; }
         #predictions { padding-left: 22px; }
+        #predictions li, #observations li { margin: 8px 0; }
         #observations { padding-left: 22px; }
+        .confidence { width: 120px; height: 12px; margin-left: 8px; vertical-align: middle; }
         .note { color: #536176; font-size: 0.9rem; }
         @media (max-width: 760px) {
             .layout { grid-template-columns: 1fr; }
@@ -93,7 +96,12 @@
                     <button id="location-button" type="button">Activer ma position</button>
                 </div>
                 <p id="location-status" class="status" role="status">Position GPS en attente.</p>
-                <h2>Observations enregistrées</h2>
+                <h2>Observations <span id="observation-count">(0)</span></h2>
+                <div class="buttons">
+                    <button id="export-history" type="button" disabled>Exporter en CSV</button>
+                    <button id="clear-history" type="button" disabled>Effacer l’historique</button>
+                </div>
+                <p id="history-status" class="status" role="status">Historique conservé sur cet appareil.</p>
                 <ul id="observations"><li>Aucune observation pour le moment.</li></ul>
             </section>
         </div>
@@ -108,8 +116,12 @@
         const saveButton = document.getElementById("save-observation");
         const modelStatus = document.getElementById("model-status");
         const locationStatus = document.getElementById("location-status");
+        const historyStatus = document.getElementById("history-status");
         const predictionList = document.getElementById("predictions");
         const observationList = document.getElementById("observations");
+        const observationCount = document.getElementById("observation-count");
+        const exportButton = document.getElementById("export-history");
+        const clearButton = document.getElementById("clear-history");
 
         const map = L.map("map").setView([46.5, 2.5], 5);
         L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -118,9 +130,11 @@
         }).addTo(map);
 
         const observationLayer = L.layerGroup().addTo(map);
+        const storageKey = "td5-observations";
         let locationMarker;
         let accuracyCircle;
         let currentPosition;
+        let observations = [];
         let cameraStream;
         let classifier;
         let latestPrediction;
@@ -133,11 +147,86 @@
 
             results.forEach(result => {
                 const item = document.createElement("li");
-                item.textContent = `${result.label} — ${(result.confidence * 100).toFixed(1)} %`;
+                const confidence = (result.confidence * 100).toFixed(1);
+                item.append(`${result.label} — ${confidence} % `);
+                const bar = document.createElement("progress");
+                bar.className = "confidence";
+                bar.max = 1;
+                bar.value = result.confidence;
+                bar.setAttribute("aria-label", `Confiance : ${confidence} %`);
+                item.appendChild(bar);
                 predictionList.appendChild(item);
             });
 
-            saveButton.disabled = !latestPrediction || !currentPosition;
+            saveButton.disabled = !latestPrediction || !currentPosition || !cameraStream;
+        }
+
+        function loadHistory() {
+            try {
+                const saved = JSON.parse(localStorage.getItem(storageKey) || "[]");
+                if (!Array.isArray(saved)) throw new Error("Format d’historique invalide.");
+                const valid = saved.filter(item => item && typeof item.label === "string"
+                    && Number.isFinite(item.confidence)
+                    && Number.isFinite(item.latitude)
+                    && Number.isFinite(item.longitude)
+                    && Number.isFinite(item.accuracy)
+                    && Number.isFinite(Date.parse(item.date)));
+                if (valid.length !== saved.length) {
+                    historyStatus.textContent = "Certaines observations enregistrées sont invalides et ont été ignorées.";
+                }
+                return valid;
+            } catch (error) {
+                historyStatus.textContent = `Impossible de lire l’historique : ${error.message}`;
+                return [];
+            }
+        }
+
+        function saveHistory() {
+            try {
+                localStorage.setItem(storageKey, JSON.stringify(observations));
+                return true;
+            } catch (error) {
+                historyStatus.textContent = `Impossible de conserver l’historique : ${error.message}`;
+                return false;
+            }
+        }
+
+        function createPopup(observation) {
+            const popup = document.createElement("div");
+            const title = document.createElement("strong");
+            title.textContent = observation.label;
+            const details = document.createElement("p");
+            details.textContent = `Confiance : ${(observation.confidence * 100).toFixed(1)} %`
+                + ` — précision GPS : ±${Math.round(observation.accuracy)} m`;
+            popup.append(title, details);
+            return popup;
+        }
+
+        function renderHistory() {
+            observationLayer.clearLayers();
+            observationList.replaceChildren();
+
+            if (observations.length === 0) {
+                const emptyMessage = document.createElement("li");
+                emptyMessage.textContent = "Aucune observation pour le moment.";
+                observationList.appendChild(emptyMessage);
+            }
+
+            observations.forEach(observation => {
+                L.marker([observation.latitude, observation.longitude])
+                    .addTo(observationLayer)
+                    .bindPopup(createPopup(observation));
+
+                const item = document.createElement("li");
+                item.textContent = `${observation.label} — ${(observation.confidence * 100).toFixed(1)} %`
+                    + ` — ±${Math.round(observation.accuracy)} m — `
+                    + new Date(observation.date).toLocaleString("fr-FR");
+                observationList.appendChild(item);
+            });
+
+            observationCount.textContent = `(${observations.length})`;
+            exportButton.disabled = observations.length === 0;
+            clearButton.disabled = observations.length === 0;
         }
 
         async function classifyFrame() {
@@ -199,7 +288,7 @@
 
         function updatePosition(position) {
             const { latitude, longitude, accuracy } = position.coords;
-            currentPosition = { latitude, longitude };
+            currentPosition = { latitude, longitude, accuracy };
             const point = [latitude, longitude];
 
             if (!locationMarker) {
@@ -219,27 +308,50 @@
         function saveObservation() {
             if (!latestPrediction || !currentPosition) return;
 
-            const { latitude, longitude } = currentPosition;
-            const confidence = `${(latestPrediction.confidence * 100).toFixed(1)} %`;
-            const popup = document.createElement("div");
-            const title = document.createElement("strong");
-            title.textContent = latestPrediction.label;
-            const details = document.createElement("p");
-            details.textContent = `Confiance : ${confidence}`;
-            popup.append(title, details);
+            observations.unshift({
+                label: latestPrediction.label,
+                confidence: latestPrediction.confidence,
+                latitude: currentPosition.latitude,
+                longitude: currentPosition.longitude,
+                accuracy: currentPosition.accuracy,
+                date: new Date().toISOString()
+            });
+            const saved = saveHistory();
+            renderHistory();
+            if (saved) historyStatus.textContent = "Observation ajoutée à l’historique local.";
+        }
 
-            L.marker([latitude, longitude])
-                .addTo(observationLayer)
-                .bindPopup(popup);
+        function exportHistory() {
+            const cell = value => `"${String(value).replace(/"/g, '""')}"`;
+            const rows = [
+                ["Objet", "Confiance", "Latitude", "Longitude", "Précision GPS (m)", "Date"],
+                ...observations.map(item => [
+                    item.label,
+                    (item.confidence * 100).toFixed(1),
+                    item.latitude,
+                    item.longitude,
+                    Math.round(item.accuracy),
+                    item.date
+                ])
+            ];
+            const csv = rows.map(row => row.map(cell).join(";")).join("\r\n");
+            const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = "observations-td5.csv";
+            link.hidden = true;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
 
-            const item = document.createElement("li");
-            item.textContent = `${latestPrediction.label} (${confidence}) — `
-                + `${latitude.toFixed(5)}, ${longitude.toFixed(5)} — `
-                + new Date().toLocaleTimeString("fr-FR");
-            if (observationList.firstElementChild?.textContent === "Aucune observation pour le moment.") {
-                observationList.replaceChildren();
-            }
-            observationList.prepend(item);
+        function clearHistory() {
+            if (!window.confirm("Effacer toutes les observations enregistrées sur cet appareil ?")) return;
+            observations = [];
+            const saved = saveHistory();
+            renderHistory();
+            if (saved) historyStatus.textContent = "Historique effacé.";
         }
 
         cameraButton.addEventListener("click", () => {
@@ -267,6 +379,14 @@
         });
 
         saveButton.addEventListener("click", saveObservation);
+        exportButton.addEventListener("click", exportHistory);
+        clearButton.addEventListener("click", clearHistory);
+
+        observations = loadHistory();
+        renderHistory();
+        if (observations.length) {
+            map.setView([observations[0].latitude, observations[0].longitude], 14);
+        }
     </script>
 </body>
 </html>
